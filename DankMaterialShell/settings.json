@@ -176,5 +176,10 @@
       "trigger": "?"
     }
   },
+  "launcherPluginVisibility": {
+    "dms_qr_generator": {
+      "allowWithoutTrigger": true
+    }
+  },
   "configVersion": 18
 }
