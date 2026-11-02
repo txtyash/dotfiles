@@ -4,29 +4,26 @@
     "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL": "1",
     "ENABLE_TOOL_SEARCH": "auto"
   },
-  "model": "opus",
   "attribution": {
     "commit": "",
     "pr": "",
     "sessionUrl": false
   },
+  "model": "opus",
   "hooks": {
     "SessionStart": [
       {
-        "hooks": [
-        ]
+        "hooks": []
       }
     ],
     "UserPromptSubmit": [
       {
-        "hooks": [
-        ]
+        "hooks": []
       }
     ],
     "PreToolUse": [
       {
-        "hooks": [
-        ]
+        "hooks": []
       },
       {
         "hooks": [
@@ -40,44 +37,37 @@
     ],
     "PostToolUse": [
       {
-        "hooks": [
-        ]
+        "hooks": []
       }
     ],
     "PostToolUseFailure": [
       {
-        "hooks": [
-        ]
+        "hooks": []
       }
     ],
     "PreCompact": [
       {
-        "hooks": [
-        ]
+        "hooks": []
       }
     ],
     "SubagentStart": [
       {
-        "hooks": [
-        ]
+        "hooks": []
       }
     ],
     "SubagentStop": [
       {
-        "hooks": [
-        ]
+        "hooks": []
       }
     ],
     "Stop": [
       {
-        "hooks": [
-        ]
+        "hooks": []
       }
     ],
     "SessionEnd": [
       {
-        "hooks": [
-        ]
+        "hooks": []
       }
     ]
   },
@@ -99,7 +89,7 @@
       "effortLevel": "high"
     },
     "claude-opus-5-5": {
-      "effortLevel": "medium"
+      "effortLevel": "xhigh"
     }
   },
   "theme": "auto",
