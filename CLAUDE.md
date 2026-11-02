@@ -62,6 +62,9 @@ nix flake check ~/.config
 - No home-manager — config is raw files under `~/.config/`
 - Packages: `environment.systemPackages` in `configuration.nix` (shared) or the host file (host-only)
 - `dry-build` catches eval errors without sudo; `test` before `switch` for anything risky
+- Missing tool (e.g. `python3`, `jq`)? Don't assume it's installed and don't
+  add it to the config for a one-off. Run it via
+  `nix shell nixpkgs#<pkg> -c <cmd>` or `nix run nixpkgs#<pkg> -- <args>`
 
 ## Rules
 
@@ -70,6 +73,9 @@ nix flake check ~/.config
   Commits](https://www.conventionalcommits.org/en/v1.0.0), and prose wrapped at
   80 columns.
 - Commit body should explain everything related to the commit.
-- Suggest an update to this file when it is out-of-date or missing something
+- The repo is public. Before committing, check the diff for sensitive
+  information such as secrets, tokens, keys, passwords, emails, and personal or
+  work details. Stop and ask if anything looks sensitive.
+- Suggest brief updates to this file when it is out-of-date or missing something
   that would have helped, such as a new decision, rule, or command. Show the
   proposed change and wait for approval before editing it.
