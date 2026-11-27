@@ -30,6 +30,10 @@ Audio amp TAS2781. Vivobook-only: `fix-vivobook-speakers` oneshot runs `hosts/vi
 
 **p14s**: VM only — ~10GB RAM, ext4, zramSwap, `vscode`. No Bluetooth/speaker fix/Ollama.
 
+**p14s monitors**: two external Lenovo 1920×1080 via VMware full screen +
+"Cycle multiple monitors" → `Virtual-1` (landscape), `Virtual-2` (portrait,
+`transform "90"` in `niri/config.kdl`). No EDID; outputs show as "Unknown".
+
 ## System Overview
 
 - NixOS unstable, flake-based. User `yash`, stateVersion `26.05` (DO NOT CHANGE)
