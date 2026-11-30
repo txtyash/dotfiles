@@ -83,6 +83,7 @@ binds {
     Mod+B hotkey-overlay-title="Open a Browser: Helium" { spawn "helium"; }
     Mod+G { spawn-sh "niri msg outputs | grep -q '180°' && niri msg output eDP-1 transform normal || niri msg output eDP-1 transform 180"; }
     Mod+N { spawn-sh "dms ipc notepad toggle"; }
+    Mod+S { spawn-sh "dms ipc call lock lock"; }
     Mod+P { spawn-sh "dms ipc mpris playPause"; }
     Mod+E { spawn-sh "dms ipc spotlight toggle"; }
     Mod+D { spawn-sh "dms ipc theme toggle"; }
