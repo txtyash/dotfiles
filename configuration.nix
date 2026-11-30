@@ -35,6 +35,7 @@ let
     ];
   };
   dmsDeps = with pkgs; [
+    adwaita-icon-theme
     cliphist
     dsearch
     cups-pk-helper
