@@ -3,7 +3,7 @@
   "currentThemeCategory": "dynamic",
   "popupTransparency": 0.85,
   "dockTransparency": 0.85,
-  "cornerRadius": 0,
+  "cornerRadius": 12,
   "niriLayoutGapsOverride": 15,
   "niriLayoutRadiusOverride": 9,
   "niriLayoutBorderSize": 6,
@@ -62,9 +62,14 @@
       ],
       "showOnLastDisplay": true,
       "leftWidgets": [
-        "launcherButton",
-        "workspaceSwitcher",
-        "focusedWindow"
+        {
+          "id": "workspaceSwitcher",
+          "enabled": true
+        },
+        {
+          "id": "focusedWindow",
+          "enabled": true
+        }
       ],
       "centerWidgets": [
         "music",
@@ -73,23 +78,15 @@
       ],
       "rightWidgets": [
         {
+          "id": "notificationButton",
+          "enabled": true
+        },
+        {
           "id": "systemTray",
           "enabled": true
         },
         {
           "id": "clipboard",
-          "enabled": true
-        },
-        {
-          "id": "cpuUsage",
-          "enabled": true
-        },
-        {
-          "id": "memUsage",
-          "enabled": true
-        },
-        {
-          "id": "notificationButton",
           "enabled": true
         },
         {
@@ -119,10 +116,10 @@
       "borderColor": "surfaceText",
       "borderOpacity": 1,
       "borderThickness": 1,
-      "widgetOutlineEnabled": false,
-      "widgetOutlineColor": "primary",
+      "widgetOutlineEnabled": true,
+      "widgetOutlineColor": "secondary",
       "widgetOutlineOpacity": 1,
-      "widgetOutlineThickness": 1,
+      "widgetOutlineThickness": 2,
       "fontScale": 0.75,
       "iconScale": 0.75,
       "autoHide": false,
@@ -140,7 +137,12 @@
       "shadowOpacity": 60,
       "shadowColorMode": "text",
       "shadowCustomColor": "#000000",
-      "clickThrough": false
+      "clickThrough": false,
+      "attachToScreenEdge": false,
+      "island": true,
+      "islandCornerRadius": 37,
+      "islandFloating": false,
+      "islandUseOverlayLayer": false
     }
   ],
   "desktopClockCustomColor": {
@@ -174,6 +176,15 @@
   "builtInPluginSettings": {
     "dms_settings_search": {
       "trigger": "?"
+    },
+    "dms_clipboard_search": {
+      "trigger": "cb"
+    },
+    "dms_power": {
+      "trigger": "pw"
+    },
+    "dms_qr_generator": {
+      "trigger": "qrg"
     }
   },
   "launcherPluginVisibility": {
