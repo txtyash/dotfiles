@@ -172,6 +172,7 @@ binds {
     Mod+7 { focus-workspace 7; }
     Mod+8 { focus-workspace 8; }
     Mod+9 { focus-workspace 9; }
+    Mod+A { spawn-sh "o=$(niri msg focused-output | awk -F'[()]' 'NR==1{print $2}'); for m in $(niri msg outputs | awk -F'[()]' '/^Output/{print $2}'); do niri msg action focus-monitor $m; niri msg action focus-workspace 1; done; niri msg action focus-monitor $o"; }
     Mod+Ctrl+1 { move-column-to-workspace 1; }
     Mod+Ctrl+2 { move-column-to-workspace 2; }
     Mod+Ctrl+3 { move-column-to-workspace 3; }
