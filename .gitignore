@@ -125,3 +125,6 @@ emacs/*
 /gpick/
 /qalculate/
 /xournalpp/
+
+# murmur system prompts and modes
+murmur/prompts/

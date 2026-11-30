@@ -144,6 +144,7 @@ markdown_preview.setup()
 todo_comments.setup()
 markview.setup({ preview = { enable = false } })
 oil.setup()
+require("murmur").setup()
 -- Lua matcher, not the default Rust one: its prebuilt binary is unsigned and this machine refuses to load it.
 blink.setup({ fuzzy = { implementation = "lua" } })
 local langs = { 'go', 'typescript', 'javascript', 'c', 'nix', 'svelte', 'css', 'html', 'json', 'zig', 'lua', 'markdown', 'markdown_inline', 'typst', 'yaml' }
