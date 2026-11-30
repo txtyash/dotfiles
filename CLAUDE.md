@@ -31,8 +31,10 @@ Audio amp TAS2781. Vivobook-only: `fix-vivobook-speakers` oneshot runs `hosts/vi
 **p14s**: VM only — ~10GB RAM, ext4, zramSwap, `vscode`. No Bluetooth/speaker fix/Ollama.
 
 **p14s monitors**: two external Lenovo 1920×1080 via VMware full screen +
-"Cycle multiple monitors" → `Virtual-1` (landscape), `Virtual-2` (portrait,
-`transform "90"` in `niri/config.kdl`). No EDID; outputs show as "Unknown".
+"Cycle multiple monitors" → `Virtual-1` (left, portrait 1080x1920),
+`Virtual-2` (right, landscape). Portrait is set in the Windows host's display
+settings, so VMware passes a 1080x1920 mode and niri applies no transform.
+No EDID; outputs show as "Unknown".
 
 ## System Overview
 
