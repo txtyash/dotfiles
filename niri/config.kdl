@@ -34,10 +34,6 @@ output "eDP-1" {
     scale 1
 }
 
-output "Virtual-2" {
-    transform "90"
-}
-
 layout {
     focus-ring {
     	width 6
