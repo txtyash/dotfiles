@@ -98,7 +98,9 @@ in
   environment = {
     systemPackages =
       with pkgs; [
+        krita
         qbittorrent
+        xournalpp
       ]
       ++ proton;
   };

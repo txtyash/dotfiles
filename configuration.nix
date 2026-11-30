@@ -92,9 +92,7 @@ let
   misc = with pkgs; [
     emojiPicker
     google-cursor
-    krita
     loupe
-    xournalpp
     zathura
     localsend
     yazi
