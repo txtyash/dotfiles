@@ -127,5 +127,5 @@ emacs/*
 /xournalpp/
 /claude/
 
-# murmur system prompts and modes
-murmur/prompts/
+# xo ai-mode prompts and personas
+nvim/lua/xo/prompts/

@@ -1,21 +1,39 @@
+-- Ai mode client.
+--
+-- Talks to daemon.lua over $XDG_RUNTIME_DIR/xo.sock, spawning it on demand with a
+-- filtered environment. Answers stream into st.history (one history table per
+-- persona; request slots point at the table they belong to) and render in a
+-- Panel on the bottom edge, or the top edge when the cursor is near the bottom.
+--
+-- Prompt (M.prompt): a float typed on the cursor line. While text is appended
+-- at the end, a cover float repaints the host line's own cells over it so the
+-- line looks unchanged; the newest character shows for FLASH_MS. The first
+-- Backspace, or moving the cursor, reveals the prompt styled like the host line
+-- (comment line: leader + Comment; code line: host syntax; prose: plain).
+--
+-- The daemon may ask permission for a tool call (op = "permit"); the answer
+-- must be typed (yes / always), and it is "no" whenever xo is off.
 local M = {}
 local uv = vim.uv
+local ui = require("xo.ui")
 
 local RUNTIME = vim.env.XDG_RUNTIME_DIR
-local SOCK = RUNTIME and RUNTIME .. "/murmur.sock"
-local DAEMON = (vim.env.XDG_CONFIG_HOME or vim.fn.expand("~/.config")) .. "/murmur/murmurd.lua"
-local PROMPTS = vim.fs.dirname(DAEMON) .. "/prompts"
-local LOG = vim.fn.stdpath("state") .. "/murmur.log"
+local SOCK = RUNTIME and RUNTIME .. "/xo.sock"
+local DIR = vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))
+local DAEMON = DIR .. "/daemon.lua"
+local PROMPTS = DIR .. "/prompts"
+local LOG = vim.fn.stdpath("state") .. "/xo.log"
 local NVIM = vim.v.progpath
 local PAGE = 4
-local PROMPT_WIDTH = 80
-local NS = vim.api.nvim_create_namespace("murmur")
+local FLASH_MS = 500
+local NS = vim.api.nvim_create_namespace("xo.ai")
+local LEADER = vim.api.nvim_create_namespace("xo.ai.leader")
 -- Only these reach the daemon and claude, so project variables (direnv) don't.
 -- PATH is fixed for the same reason: a project bin/claude must not win.
 local ENV_KEEP = {
   "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TZ", "NIX_SSL_CERT_FILE", "SSL_CERT_FILE",
   "SSL_CERT_DIR", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
-  "XDG_CACHE_HOME", "MURMUR_BACKEND", "MURMUR_MODEL", "MURMUR_EFFORT",
+  "XDG_CACHE_HOME", "XO_BACKEND", "XO_MODEL", "XO_EFFORT",
 }
 local ENV = {}
 for k, v in pairs(vim.fn.environ()) do
@@ -25,74 +43,22 @@ table.insert(ENV, "PATH=" .. table.concat({
   "/run/wrappers/bin", vim.env.HOME .. "/.nix-profile/bin", "/etc/profiles/per-user/" .. (vim.env.USER or "") .. "/bin",
   "/nix/var/nix/profiles/default/bin", "/run/current-system/sw/bin",
 }, ":"))
-local PROSE = {
-  [""] = true, text = true, markdown = true, gitcommit = true, typst = true, asciidoc = true,
-  rst = true, org = true, mail = true, tex = true, plaintex = true, help = true,
-}
 
 local st = {
-  active = false,
+  shown = false,
   pipe = nil,
   waiting = nil,
   req = 0,
   slots = {},
+  histories = {},
   history = {},
   idx = 0,
-  lines = {},
-  top = 0,
-  size = PAGE,
   tick = 0,
   ticker = nil,
-  out = nil,
   prompt_win = nil,
-  saved_maps = {},
-  saved_opts = {},
+  anchor = nil,
 }
-
-local function cut_width(s, width)
-  local n = width
-  local cut = vim.fn.strcharpart(s, 0, n, 1)
-  while n > 1 and vim.fn.strdisplaywidth(cut) > width do
-    n = n - 1
-    cut = vim.fn.strcharpart(s, 0, n, 1)
-  end
-  return cut
-end
-
-local function wrap(text, width)
-  local out = {}
-  for _, line in ipairs(vim.split(text, "\n", { plain = true })) do
-    repeat
-      local cut = line
-      if vim.fn.strdisplaywidth(line) > width then
-        cut = cut_width(line, width)
-        local sp = cut:match(".*()%s")
-        if sp and sp > 1 then cut = cut:sub(1, sp - 1) end
-      end
-      table.insert(out, cut)
-      line = (line:sub(#cut + 1):gsub("^%s", "", 1))
-    until line == ""
-  end
-  return out
-end
-
-local function text_area(win)
-  local info = vim.fn.getwininfo(win)[1]
-  return info.textoff, info.width - info.textoff, info.height, info.winbar
-end
-
-local function disguise(win, lnum)
-  local buf = vim.api.nvim_win_get_buf(win)
-  local line = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1] or ""
-  local indent = string.rep(" ", vim.api.nvim_win_call(win, function()
-    return vim.fn.strdisplaywidth(line:match("^%s*"))
-  end))
-  local left, right = vim.bo[buf].commentstring:match("^(.-)%s*%%s%s*(.-)$")
-  if PROSE[vim.bo[buf].filetype] or not left or left == "" then
-    return { lead = indent, tail = "", hl = "Normal" }
-  end
-  return { lead = indent .. left .. " ", tail = right ~= "" and " " .. right or "", hl = "Comment" }
-end
+local panel = ui.panel()
 
 local function has_fg(g)
   return g and vim.api.nvim_get_hl(0, { name = g, link = false }).fg ~= nil
@@ -132,13 +98,14 @@ local function line_cells(win, lnum, skip)
   local buf = vim.api.nvim_win_get_buf(win)
   local line = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1]
   local ts = vim.bo[buf].tabstop
+  local _, span = ui.text_area(win)
   local last_byte = #line - 1
-  local ok_vc, byte_end = pcall(vim.fn.virtcol2col, win, lnum, skip + PROMPT_WIDTH + 1)
+  local ok_vc, byte_end = pcall(vim.fn.virtcol2col, win, lnum, skip + span + 1)
   if ok_vc and byte_end > 0 then last_byte = math.min(last_byte, byte_end + 3) end
   local groups = ts_groups(buf, lnum - 1, last_byte)
   local cells, col, byte = {}, 0, 0
   for _, ch in ipairs(vim.fn.split(line:sub(1, last_byte + 1), "\\zs")) do
-    if col >= skip + PROMPT_WIDTH then break end
+    if col >= skip + span then break end
     local w = ch == "\t" and ts - col % ts or vim.fn.strdisplaywidth(ch)
     if col + w > skip then
       local hl = token_group(buf, lnum - 1, byte) or groups[byte]
@@ -157,11 +124,11 @@ local function line_cells(win, lnum, skip)
   return cells
 end
 
-local function decoy_cells(win)
+local function host_cells(win)
   local lnum, ccol = unpack(vim.api.nvim_win_get_cursor(win))
   local first, cur = vim.fn.screenpos(win, lnum, 1).row, vim.fn.screenpos(win, lnum, ccol + 1).row
   local leftcol = vim.api.nvim_win_call(win, function() return vim.fn.winsaveview().leftcol end)
-  local _, width = text_area(win)
+  local _, width = ui.text_area(win)
   return line_cells(win, lnum, leftcol + ((first > 0 and cur > first) and (cur - first) * width or 0))
 end
 
@@ -180,7 +147,7 @@ local function indent_of(cells)
   return w
 end
 
-local function fill_mask(buf, rows, width)
+local function fill_cover(buf, rows, width)
   vim.api.nvim_buf_clear_namespace(buf, NS, 0, -1)
   local text, marks = {}, {}
   for r, row in ipairs(rows) do
@@ -205,73 +172,40 @@ local function fill_mask(buf, rows, width)
   end
 end
 
-local function close_out()
-  if st.out and vim.api.nvim_win_is_valid(st.out.win) then
-    vim.api.nvim_win_close(st.out.win, true)
-  end
-  st.out, st.shown = nil, nil
-end
-
 local function waiting(i)
-  return st.history[i] == "" and vim.tbl_contains(vim.tbl_values(st.slots), i)
+  if st.history[i] ~= "" then return false end
+  for _, s in pairs(st.slots) do
+    if s.h == st.history and s.i == i then return true end
+  end
+  return false
 end
 
 local start_ticker
 
-local function render()
-  if st.out and not vim.api.nvim_win_is_valid(st.out.win) then st.out = nil end
+local function place(c)
+  if c.covers(c.bottom) then
+    if c.covers(0) then return end
+    return "top"
+  end
+  return "bottom"
+end
+
+function M.render()
   local win = vim.api.nvim_get_current_win()
   if vim.api.nvim_win_get_config(win).relative == "" then
     st.anchor = win
   elseif st.anchor and vim.api.nvim_win_is_valid(st.anchor) then
     win = st.anchor
   else
-    return close_out()
+    return panel:close()
   end
   local text = st.history[st.idx] or ""
   if waiting(st.idx) then
     text = string.rep(".", st.tick % 3 + 1)
     start_ticker()
   end
-  if not st.active or text == "" then return close_out() end
-  local col, width, height, winbar = text_area(win)
-  st.size = math.min(PAGE, height)
-  if width < 1 or st.size < 1 then return close_out() end
-  local first, last, cur = unpack(vim.api.nvim_win_call(win, function()
-    return { vim.fn.line("w0"), vim.fn.line("w$"), vim.fn.winline() }
-  end))
-  local used = vim.api.nvim_win_text_height(win, { start_row = first - 1, end_row = last - 1 }).all
-  local function covers(r) return cur - 1 >= r and cur - 1 < r + st.size end
-  local bottom = math.min(used, height - st.size)
-  if covers(bottom) and covers(0) then return close_out() end
-  local at_top = covers(bottom)
-  local d = disguise(win, at_top and first or last)
-  if width - vim.fn.strdisplaywidth(d.lead .. d.tail) < 1 then d = { lead = "", tail = "", hl = "Normal" } end
-  local key = (width - vim.fn.strdisplaywidth(d.lead .. d.tail)) .. "\0" .. text
-  if st.wrap_key ~= key then
-    st.wrap_key, st.lines = key, wrap(text, width - vim.fn.strdisplaywidth(d.lead .. d.tail))
-  end
-  st.top = math.min(st.top, math.max(0, #st.lines - st.size))
-  local page = vim.list_slice(st.lines, st.top + 1, st.top + st.size)
-  local row = at_top and 0 or math.min(used, height - #page)
-  local cfg = {
-    relative = "win", win = win, row = winbar + row, col = col,
-    width = width, height = #page, focusable = false, style = "minimal", zindex = 10,
-  }
-  local shown = table.concat({ win, cfg.row, col, width, d.hl, d.lead, d.tail, unpack(page) }, "\0")
-  if st.out and st.shown == shown then return end
-  st.shown = shown
-  if not st.out then
-    local buf = vim.api.nvim_create_buf(false, true)
-    vim.bo[buf].bufhidden = "wipe"
-    st.out = { buf = buf, win = vim.api.nvim_open_win(buf, false, cfg) }
-  else
-    vim.api.nvim_win_set_config(st.out.win, cfg)
-  end
-  vim.wo[st.out.win].winhighlight = "Normal:" .. d.hl .. ",NormalFloat:" .. d.hl
-  vim.api.nvim_buf_set_lines(st.out.buf, 0, -1, false, vim.tbl_map(function(l)
-    return d.lead .. l .. d.tail
-  end, page))
+  if not st.shown then return panel:close() end
+  panel:draw(win, text, PAGE, place, win)
 end
 
 function start_ticker()
@@ -279,36 +213,84 @@ function start_ticker()
   st.ticker = uv.new_timer()
   st.ticker:start(400, 400, vim.schedule_wrap(function()
     if not st.ticker then return end
-    if not st.active or not waiting(st.idx) then
+    if not st.shown or not waiting(st.idx) then
       st.ticker:stop()
       st.ticker:close()
       st.ticker = nil
       return
     end
     st.tick = st.tick + 1
-    render()
+    M.render()
   end))
 end
 
-local clear
+local clear, send
+
+local function version()
+  local stat = uv.fs_stat(DAEMON)
+  return stat and stat.mtime.sec .. "." .. stat.mtime.nsec
+end
 
 local function on_msg(msg)
-  if msg.op == "mode" then
-    local asked = st.asked_mode
-    st.asked_mode = false
-    if msg.error then return vim.notify("murmur: " .. msg.error .. ": " .. msg.name, vim.log.levels.ERROR) end
-    if asked or st.active then vim.notify("murmur mode: " .. msg.name) end
+  if msg.op == "permit" then
+    local answer = "no"
+    pcall(function()
+      if not st.live then return end
+      while vim.fn.getchar(0) ~= 0 do end
+      local function str(v) return type(v) == "string" and v or "" end
+      local always = str(msg.always) ~= "" and "always allows " .. msg.always .. " for this conversation"
+        or "always = only this once (no reusable rule offered)"
+      local lines = { { ("xo: allow %s?\n"):format(str(msg.tool)), "WarningMsg" }, { str(msg.what) .. "\n" } }
+      if str(msg.why) ~= "" then table.insert(lines, { msg.why .. "\n", "Comment" }) end
+      table.insert(lines, { always .. "\n", "Comment" })
+      vim.api.nvim_echo(lines, false, {})
+      local typed = vim.trim(vim.fn.input("type yes, always or no: ")):lower()
+      if typed == "yes" or typed == "always" then answer = typed end
+    end)
+    return send({ op = "permit", key = msg.key, answer = answer })
+  end
+  if msg.op == "quit" then
+    st.restarted = false
     return
   end
-  local i = st.slots[msg.id]
-  if not i then return end
+  if msg.op == "mode" then
+    local asked = st.asked_persona
+    local mine = asked == true or asked == msg.name
+    if mine then st.asked_persona = nil end
+    if msg.error then
+      if mine then vim.notify("xo: " .. msg.error .. ": " .. msg.name, vim.log.levels.ERROR) end
+      return
+    end
+    if st.persona and st.persona ~= msg.name then
+      st.histories[st.persona] = { history = st.history, idx = st.idx }
+      local saved = st.histories[msg.name] or { history = {}, idx = 0 }
+      st.history, st.idx, panel.top = saved.history, saved.idx, 0
+      M.render()
+    end
+    st.persona = msg.name
+    vim.cmd.redrawstatus({ bang = true })
+    if mine then vim.notify("xo persona: " .. msg.name) end
+    if msg.version ~= version() and not st.restarted then
+      st.restarted = true
+      if msg.version then
+        st.requery = true
+        send({ op = "quit" })
+      else
+        vim.notify("xo: an outdated daemon is running; stop it with `pkill -f xo/daemon.lua`", vim.log.levels.WARN)
+      end
+    end
+    return
+  end
+  local slot = st.slots[msg.id]
+  if not slot then return end
+  local h, i = slot.h, slot.i
   if msg.delta then
-    st.history[i] = st.history[i] .. msg.delta
+    h[i] = h[i] .. msg.delta
   else
     st.slots[msg.id] = nil
-    if msg.error then st.history[i] = st.history[i] .. "\n[error] " .. msg.error end
+    if msg.error then h[i] = h[i] .. "\n[error] " .. msg.error end
   end
-  if st.idx == i then render() end
+  if h == st.history and st.idx == i then M.render() end
 end
 
 local function fail_pending(err)
@@ -334,7 +316,13 @@ local function on_connect(pipe)
   pipe:read_start(function(err, data)
     if err or not data then
       pipe:close()
-      return vim.schedule(function() fail_pending("daemon disconnected") end)
+      return vim.schedule(function()
+        fail_pending("daemon disconnected")
+        if st.requery then
+          st.requery = false
+          send({ op = "mode" })
+        end
+      end)
     end
     rx = rx .. data
     for line in rx:gmatch("([^\n]*)\n") do
@@ -363,8 +351,10 @@ local function connect(cb)
       if tries > 30 then
         st.waiting = nil
         return vim.schedule(function()
+          local loud = next(st.slots) or st.asked_persona
+          st.asked_persona = nil
           fail_pending("daemon unreachable")
-          vim.notify("murmur: daemon unreachable, see " .. LOG, vim.log.levels.ERROR)
+          if loud then vim.notify("xo: daemon unreachable, see " .. LOG, vim.log.levels.ERROR) end
         end)
       end
       vim.defer_fn(function() try(tries + 1) end, 100)
@@ -373,10 +363,13 @@ local function connect(cb)
   try(0)
 end
 
-local function send(msg)
+function send(msg)
   if not SOCK then
+    local loud = next(st.slots) or st.asked_persona
+    st.asked_persona = nil
     fail_pending("XDG_RUNTIME_DIR is unset")
-    return vim.notify("murmur: XDG_RUNTIME_DIR is unset", vim.log.levels.ERROR)
+    if loud then vim.notify("xo: XDG_RUNTIME_DIR is unset", vim.log.levels.ERROR) end
+    return
   end
   connect(function() st.pipe:write(vim.json.encode(msg) .. "\n") end)
 end
@@ -385,10 +378,27 @@ function M.ask(text)
   if vim.trim(text) == "" then return end
   st.req = st.req + 1
   table.insert(st.history, "")
-  st.slots[st.req] = #st.history
-  st.idx, st.top, st.lines, st.tick = #st.history, 0, {}, 0
-  render()
-  send({ id = st.req, op = "ask", text = text })
+  st.slots[st.req] = { h = st.history, i = #st.history }
+  st.idx, st.tick, panel.top = #st.history, 0, 0
+  M.render()
+  local win = st.anchor and vim.api.nvim_win_is_valid(st.anchor) and st.anchor or 0
+  send({
+    id = st.req, op = "ask", text = text,
+    cwd = vim.fn.getcwd(), file = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win)),
+  })
+end
+
+local function commented(buf, lnum)
+  local line = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1] or ""
+  local first = line:find("%S")
+  if not first then return false end
+  local ok, caps = pcall(vim.treesitter.get_captures_at_pos, buf, lnum - 1, first - 1)
+  for _, c in ipairs(ok and caps or {}) do
+    if c.capture:match("comment") then return true end
+  end
+  if vim.fn.synIDattr(vim.fn.synIDtrans(vim.fn.synID(lnum, first, 1)), "name"):match("Comment") then return true end
+  local left = vim.bo[buf].commentstring:match("^(.-)%s*%%s")
+  return left ~= nil and vim.trim(left) ~= "" and vim.startswith(line:sub(first), vim.trim(left))
 end
 
 function M.prompt()
@@ -397,20 +407,23 @@ function M.prompt()
     return vim.cmd.startinsert()
   end
   local parent = vim.api.nvim_get_current_win()
-  local col, width, _, winbar = text_area(parent)
-  local hl = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
+  local col, width, _, winbar = ui.text_area(parent)
+  local d = ui.style_of(parent, vim.fn.line("."))
+  local pbuf = vim.api.nvim_win_get_buf(parent)
+  local comment = d.hl == "Comment" and commented(pbuf, vim.fn.line("."))
+  local leader = comment and d.lead:gsub("^%s+", "") or ""
+  local tail = comment and d.tail or ""
+  local hl = vim.api.nvim_get_hl(0, { name = comment and "Comment" or "Normal", link = false })
   local cl = vim.api.nvim_get_hl(0, { name = "CursorLine", link = false })
   hl.bg, hl.ctermbg, hl.underline = cl.bg, cl.ctermbg, cl.underline
-  vim.api.nvim_set_hl(0, "MurmurPrompt", hl)
-  width = math.min(width, PROMPT_WIDTH)
+  vim.api.nvim_set_hl(0, "XoPrompt", hl)
   local row = winbar + vim.fn.winline() - 1
-  local cells = decoy_cells(parent)
+  local cells = host_cells(parent)
   local indent = indent_of(cells)
   if width - indent < 10 then indent = 0 end
-  if width - indent < 1 then return vim.notify("murmur: window too narrow", vim.log.levels.WARN) end
-  local pbuf = vim.api.nvim_win_get_buf(parent)
+  if width - indent < 1 then return vim.notify("xo: window too narrow", vim.log.levels.WARN) end
   local top = vim.fn.win_screenpos(parent)[1]
-  local _, _, win_h = text_area(parent)
+  local _, _, win_h = ui.text_area(parent)
   local leftcol = vim.api.nvim_win_call(parent, function() return vim.fn.winsaveview().leftcol end)
   local segs = { { lnum = vim.fn.line("."), row = row, cells = cells, indent = indent } }
   local function seg(i)
@@ -437,34 +450,36 @@ function M.prompt()
     end
     return out
   end
-  local mask_buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[mask_buf].bufhidden = "wipe"
-  fill_mask(mask_buf, { { cells = cells, shown = indent, cursorline = true } }, width)
-  local mask_win = vim.api.nvim_open_win(mask_buf, false, {
+  local cover_buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[cover_buf].bufhidden = "wipe"
+  fill_cover(cover_buf, { { cells = cells, shown = indent, cursorline = true } }, width)
+  local cover_win = vim.api.nvim_open_win(cover_buf, false, {
     relative = "win", row = row, col = col, width = width, height = 1,
     style = "minimal", focusable = false, zindex = 21,
   })
-  vim.wo[mask_win].winhighlight = "NormalFloat:Normal"
-  vim.wo[mask_win].wrap = false
+  vim.wo[cover_win].winhighlight = "NormalFloat:Normal"
+  vim.wo[cover_win].wrap = false
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   vim.b[buf].completion = false
+  local lang = d.hl == "Comment" and not comment and vim.treesitter.language.get_lang(vim.bo[pbuf].filetype)
+  if lang then pcall(vim.treesitter.start, buf, lang) end
   local win = vim.api.nvim_open_win(buf, true, {
     relative = "win", row = row, col = col + indent,
     width = width - indent, height = 1, style = "minimal", zindex = 20,
   })
-  vim.wo[win].winhighlight = "Normal:MurmurPrompt,NormalFloat:MurmurPrompt"
+  vim.wo[win].winhighlight = "Normal:XoPrompt,NormalFloat:XoPrompt"
   vim.api.nvim_create_autocmd("WinClosed", {
     pattern = tostring(win), once = true,
     callback = function()
-      if vim.api.nvim_win_is_valid(mask_win) then vim.api.nvim_win_close(mask_win, true) end
+      if vim.api.nvim_win_is_valid(cover_win) then vim.api.nvim_win_close(cover_win, true) end
     end,
   })
   vim.wo[win].winfixbuf = true
   vim.wo[win].wrap = false
   st.prompt_win = win
-  local prev, masked = "", true
-  local function mask()
+  local prev, covered, flash = "", true, nil
+  local function cover()
     if not vim.api.nvim_buf_is_valid(buf) or not vim.api.nvim_win_is_valid(win) then return end
     local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
     local text = table.concat(lines, " ")
@@ -474,14 +489,32 @@ function M.prompt()
     end
     local at_end = vim.api.nvim_win_get_cursor(win)[2] >= #text
     if text ~= prev then
-      masked = at_end and #text > #prev and text:sub(1, #prev) == prev
+      covered = at_end and #text > #prev and text:sub(1, #prev) == prev
+      if covered and FLASH_MS > 0 then
+        local token = {}
+        flash = token
+        vim.defer_fn(function()
+          if flash ~= token then return end
+          flash = nil
+          cover()
+        end, FLASH_MS)
+      else
+        flash = nil
+      end
       prev = text
     elseif not at_end then
-      masked = false
+      covered = false
     end
-    if not vim.api.nvim_win_is_valid(mask_win) then return end
-    if not masked then
-      vim.api.nvim_win_set_config(mask_win, { hide = true })
+    if not vim.api.nvim_win_is_valid(cover_win) then return end
+    vim.api.nvim_buf_clear_namespace(buf, LEADER, 0, -1)
+    if not covered then
+      if leader ~= "" then
+        vim.api.nvim_buf_set_extmark(buf, LEADER, 0, 0, { virt_text = { { leader, "XoPrompt" } }, virt_text_pos = "inline" })
+      end
+      if tail ~= "" then
+        vim.api.nvim_buf_set_extmark(buf, LEADER, 0, 0, { virt_text = { { tail, "XoPrompt" } }, virt_text_pos = "eol" })
+      end
+      vim.api.nvim_win_set_config(cover_win, { hide = true })
       vim.api.nvim_win_set_config(win, {
         relative = "win", win = parent, row = row, col = col + indent, width = width - indent,
       })
@@ -495,8 +528,17 @@ function M.prompt()
     for _, p in ipairs(placed) do
       rows[p.s.row - row + 1] = { cells = p.s.cells, shown = p.shown, cursorline = p == last }
     end
-    fill_mask(mask_buf, rows, width)
-    vim.api.nvim_win_set_config(mask_win, {
+    fill_cover(cover_buf, rows, width)
+    if flash then
+      local ch = vim.fn.strcharpart(text, vim.fn.strchars(text) - 1)
+      local at = last.shown - vim.fn.strdisplaywidth(ch)
+      if at >= 0 and at < width then
+        vim.api.nvim_buf_set_extmark(cover_buf, NS, last.s.row - row, 0, {
+          virt_text = { { ch, "XoPrompt" } }, virt_text_pos = "overlay", virt_text_win_col = at,
+        })
+      end
+    end
+    vim.api.nvim_win_set_config(cover_win, {
       relative = "win", win = parent, row = row, col = col, height = #rows, hide = false,
     })
     vim.api.nvim_win_set_config(win, {
@@ -504,9 +546,9 @@ function M.prompt()
     })
   end
   vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "CursorMoved", "CursorMovedI", "InsertLeave" }, {
-    buffer = buf, callback = mask,
+    buffer = buf, callback = cover,
   })
-  mask()
+  cover()
   local function close()
     if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end
     vim.cmd.stopinsert()
@@ -520,41 +562,35 @@ function M.prompt()
   vim.keymap.set({ "n", "i" }, "<CR>", submit, o)
   vim.keymap.set("n", "<Esc>", close, o)
   vim.keymap.set("n", "q", close, o)
-  vim.keymap.set("i", "<C-j>", M.next, o)
-  vim.keymap.set("i", "<C-k>", M.prev, o)
+  vim.keymap.set("i", "<C-j>", function() M.scroll(1) end, o)
+  vim.keymap.set("i", "<C-k>", function() M.scroll(-1) end, o)
+  vim.keymap.set("i", "<BS>", function()
+    if not covered then return "<BS>" end
+    covered = false
+    vim.schedule(cover)
+    return ""
+  end, vim.tbl_extend("force", o, { expr = true }))
   vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true, callback = vim.schedule_wrap(close) })
   vim.cmd.startinsert()
 end
 
-function M.next()
-  if st.top + st.size < #st.lines then
-    st.top = st.top + 1
-    render()
-  end
-end
-
-function M.prev()
-  st.top = math.max(0, st.top - 1)
-  render()
-end
-
 function M.older()
   if st.idx > 1 then
-    st.idx, st.top = st.idx - 1, 0
-    render()
+    st.idx, panel.top = st.idx - 1, 0
+    M.render()
   end
 end
 
 function M.newer()
   if st.idx < #st.history then
-    st.idx, st.top = st.idx + 1, 0
-    render()
+    st.idx, panel.top = st.idx + 1, 0
+    M.render()
   end
 end
 
 function clear()
-  st.slots, st.history, st.idx, st.top = {}, {}, 0, 0
-  close_out()
+  st.slots, st.history, st.idx, panel.top = {}, {}, 0, 0
+  panel:close()
 end
 
 function M.reset()
@@ -562,7 +598,7 @@ function M.reset()
   send({ op = "reset" })
 end
 
-local function mode_names()
+local function persona_names()
   local names = { "base" }
   for file in vim.fs.dir(PROMPTS) do
     local name = file:match("^([%w_-]+)%.md$")
@@ -571,99 +607,45 @@ local function mode_names()
   return names
 end
 
-function M.mode(name)
+function M.persona(name)
   if name then
-    if not vim.tbl_contains(mode_names(), name) then
-      return vim.notify("murmur: no such mode: " .. name, vim.log.levels.ERROR)
+    if not vim.tbl_contains(persona_names(), name) then
+      return vim.notify("xo: no such persona: " .. name, vim.log.levels.ERROR)
     end
-    clear()
   end
-  st.asked_mode = true
+  st.asked_persona = name or true
   send({ op = "mode", name = name })
 end
 
-local KEYS = {
-  ["<leader>n"] = M.prompt,
-  ["<leader>r"] = M.reset,
-  ["<C-j>"] = M.next,
-  ["<C-k>"] = M.prev,
-  ["<C-h>"] = M.older,
-  ["<C-l>"] = M.newer,
-}
+function M.show()
+  if st.shown then return M.render() end
+  st.shown = true
+  send({ op = "mode" })
+  M.render()
+end
 
-local function global_map(lhs)
-  local raw = vim.keycode(lhs)
-  for _, m in ipairs(vim.api.nvim_get_keymap("n")) do
-    if vim.keycode(m.lhs) == raw then return m end
+function M.live(on)
+  st.live = on
+end
+
+function M.label()
+  return st.persona or ""
+end
+
+function M.hide()
+  if not st.shown then return end
+  st.shown = false
+  if st.prompt_win and vim.api.nvim_win_is_valid(st.prompt_win) then
+    vim.api.nvim_win_close(st.prompt_win, true)
   end
-  return false
+  panel:close()
 end
 
-local group = vim.api.nvim_create_augroup("murmur", { clear = true })
-
-function M.toggle()
-  st.active = not st.active
-  if st.active then
-    for lhs, fn in pairs(KEYS) do
-      st.saved_maps[lhs] = global_map(lhs)
-      vim.keymap.set("n", lhs, fn)
-    end
-    st.saved_opts.guicursor = vim.o.guicursor
-    vim.o.guicursor = vim.o.guicursor == "" and "n:hor20" or vim.o.guicursor .. ",n:hor20"
-    st.saved_opts.shadow = vim.g.neovide_floating_shadow
-    vim.g.neovide_floating_shadow = false
-    vim.api.nvim_create_autocmd({
-      "WinEnter", "BufWinEnter", "WinResized", "VimResized", "WinScrolled", "CursorMoved", "CursorMovedI",
-    }, {
-      group = group, callback = function() vim.schedule(render) end,
-    })
-    render()
-  else
-    for lhs in pairs(KEYS) do
-      pcall(vim.keymap.del, "n", lhs)
-      if st.saved_maps[lhs] then vim.fn.mapset(st.saved_maps[lhs]) end
-    end
-    st.saved_maps = {}
-    vim.o.guicursor = st.saved_opts.guicursor
-    vim.g.neovide_floating_shadow = st.saved_opts.shadow
-    vim.api.nvim_clear_autocmds({ group = group })
-    if st.prompt_win and vim.api.nvim_win_is_valid(st.prompt_win) then
-      vim.api.nvim_win_close(st.prompt_win, true)
-    end
-    close_out()
-  end
+function M.scroll(n)
+  panel:scroll(n)
+  M.render()
 end
 
-local function toggle_and_prompt()
-  M.toggle()
-  if st.active then M.prompt() end
-end
-
-function M.setup()
-  vim.api.nvim_create_user_command("Ai", function(o)
-    if o.args == "" then return toggle_and_prompt() end
-    if not st.active then M.toggle() end
-    M.ask(o.args)
-  end, { nargs = "*", desc = "Toggle murmur, or ask with arguments" })
-  vim.keymap.set("n", "<leader>a", toggle_and_prompt)
-  local ok, wk = pcall(require, "which-key")
-  if ok then
-    wk.add({ { "<leader>a", hidden = true }, { "<leader>n", hidden = true }, { "<leader>r", hidden = true } })
-  end
-  vim.api.nvim_create_user_command("AiNext", M.next, {})
-  vim.api.nvim_create_user_command("AiPrev", M.prev, {})
-  vim.api.nvim_create_user_command("AiOlder", M.older, {})
-  vim.api.nvim_create_user_command("AiNewer", M.newer, {})
-  vim.api.nvim_create_user_command("AiReset", M.reset, { desc = "Start a new conversation" })
-  vim.api.nvim_create_user_command("AiMode", function(o)
-    M.mode(o.args ~= "" and o.args or nil)
-  end, {
-    nargs = "?",
-    desc = "Switch murmur mode, or show the current one",
-    complete = function(lead)
-      return vim.tbl_filter(function(n) return vim.startswith(n, lead) end, mode_names())
-    end,
-  })
-end
+M.personas = persona_names
 
 return M
