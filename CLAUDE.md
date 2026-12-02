@@ -72,6 +72,12 @@ nix flake check ~/.config
   add it to the config for a one-off. Run it via
   `nix shell nixpkgs#<pkg> -c <cmd>` or `nix run nixpkgs#<pkg> -- <args>`
 
+## xo (nvim/lua/xo)
+
+In-editor tool with an `ai` and a `code` mode. Start with the header comment in
+`nvim/lua/xo/init.lua` (file map, state on disk, testing notes); each module's
+header explains its own invariants. `prompts/` is gitignored.
+
 ## Rules
 
 - Maintaining a clean commit history is a must.
