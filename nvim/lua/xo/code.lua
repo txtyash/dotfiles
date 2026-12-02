@@ -52,7 +52,7 @@ local CLASSES = {
 }
 local COPY = { "number", "relativenumber", "colorcolumn", "list", "wrap", "linebreak", "breakindent", "statuscolumn" }
 
-local opts = { dir = "~/scratch", lang = "golang", height = 6 }
+local opts = { dir = "~/.scratch.xo", lang = "golang", height = 6 }
 
 local st = {
   shown = false,

@@ -25,7 +25,7 @@
 --   prompts/     persona prompts and extra tool lists (gitignored, personal)
 --
 -- State outside the repo (<slug> is the judge's exercise id, e.g. "two-sum")
---   ~/scratch/<slug with _>.<ext>      solution files (code opts.dir / opts.lang)
+--   ~/.scratch.xo/<slug with _>.<ext>  solution files (code opts.dir / opts.lang)
 --   stdpath("cache")/xo/<slug>.json    cached statement, examples, saved cases, alias
 --   stdpath("cache")/xo/last           last opened exercise
 --   stdpath("cache")/xo/judge/         judge library working dir (unused by xo)
