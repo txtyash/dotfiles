@@ -194,6 +194,7 @@ local function fetch(slug, cb)
     end
     st.exercises[slug] = {
       id = q.id,
+      frontend_id = q.frontend_id,
       title = q.title,
       content = q.content,
       hints = type(q.hints) == "table" and q.hints or {},
@@ -271,7 +272,15 @@ end
 
 local function text_of(slug, p)
   if not st.texts[slug] then
+    local number = p.frontend_id
+    if not number then
+      local ok, list = pcall(require("leetcode.cache.problemlist").get)
+      for _, e in ipairs(ok and list or {}) do
+        if e.title_slug == slug then number = e.frontend_id end
+      end
+    end
     local parts = { swap(html(p.content), alias_of(slug, p)) }
+    if number then table.insert(parts, 1, "Problem " .. number) end
     for i, h in ipairs(p.hints) do
       table.insert(parts, ("Hint %d: %s"):format(i, swap(html(h), alias_of(slug, p))))
     end
