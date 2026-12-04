@@ -94,7 +94,6 @@ let
     emojiPicker
     google-cursor
     loupe
-    zathura
     localsend
     yazi
 
