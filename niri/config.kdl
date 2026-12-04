@@ -81,7 +81,7 @@ binds {
     Mod+Shift+Slash { show-hotkey-overlay; }
     Mod+T hotkey-overlay-title="Open a Terminal: Ghostty" { spawn "ghostty"; }
     Mod+B hotkey-overlay-title="Open a Browser: Helium" { spawn "helium"; }
-    Mod+G { spawn-sh "niri msg outputs | grep -q '180°' && niri msg output eDP-1 transform normal || niri msg output eDP-1 transform 180"; }
+    Mod+Z { spawn-sh "n=$(niri msg focused-output | awk -F'[()]' 'NR==1{print $2}'); niri msg focused-output | grep -q 'Transform: 180' && t=normal || t=180; niri msg output $n transform $t"; }
     Mod+N { spawn-sh "dms ipc notepad toggle"; }
     Mod+S { spawn-sh "dms ipc call lock lock"; }
     Mod+P { spawn-sh "dms ipc mpris playPause"; }
