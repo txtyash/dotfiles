@@ -167,6 +167,7 @@ in
     };
 
     upower.enable = true;
+    flatpak.enable = true;
 
     emacs = {
       enable = true;
@@ -185,7 +186,20 @@ in
       "render"
       "tty"
       "dialout"
+      "input"
+      "uinput"
     ];
+  };
+
+  systemd.user.services.mouseless = {
+    description = "Mouseless";
+    wantedBy = [ "graphical-session.target" ];
+    partOf = [ "graphical-session.target" ];
+    after = [ "graphical-session.target" ];
+    serviceConfig = {
+      ExecStart = "${pkgs.flatpak}/bin/flatpak run net.sonuscape.mouseless";
+      Restart = "on-failure";
+    };
   };
 
   programs = {
