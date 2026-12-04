@@ -83,6 +83,8 @@ binds {
     Mod+B hotkey-overlay-title="Open a Browser: Helium" { spawn "helium"; }
     Mod+Z { spawn-sh "n=$(niri msg focused-output | awk -F'[()]' 'NR==1{print $2}'); niri msg focused-output | grep -q 'Transform: 180' && t=normal || t=180; niri msg output $n transform $t"; }
     Mod+Ctrl+P { spawn-sh "dms ipc mpris playPause"; }
+    Mod+M { spawn "xdg-open" "mouseless://toggle-overlay"; }
+    Mod+Shift+M { spawn "xdg-open" "mouseless://toggle-free-mode"; }
     Mod+E { spawn-sh "dms ipc spotlight toggle"; }
     Mod+Shift+D { spawn-sh "dms ipc theme toggle"; }
     Mod+C { spawn-sh "dms ipc clipboard toggle"; }
