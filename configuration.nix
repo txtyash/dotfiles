@@ -197,7 +197,9 @@ in
     partOf = [ "graphical-session.target" ];
     after = [ "graphical-session.target" ];
     serviceConfig = {
+      ExecStartPre = "${pkgs.coreutils}/bin/sleep 10";
       ExecStart = "${pkgs.flatpak}/bin/flatpak run net.sonuscape.mouseless";
+      ExecStop = "${pkgs.flatpak}/bin/flatpak kill net.sonuscape.mouseless";
       Restart = "on-failure";
     };
   };
