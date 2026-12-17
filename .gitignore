@@ -15,6 +15,7 @@ copyq
 cosmic
 danksearch
 DankMaterialShell/.changelog*
+DankMaterialShell/plugins.lock.json
 dconf
 dgop
 direnv
@@ -51,6 +52,8 @@ net.imput.helium/
 sayonara/
 menus/
 Code/
+gopls/
+libreoffice/
 
 # Caveman /compress
 *.original.md
